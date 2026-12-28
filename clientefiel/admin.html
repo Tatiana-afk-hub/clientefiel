@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClienteFiel | Panel del Cajero</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root { --primario: #111827; --acento: #10b981; --canje: #f59e0b; --fondo: #f3f4f6; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--fondo); display: flex; justify-content: center; padding: 24px 16px; color: #1f2937; }
+    .panel { width: 100%; max-width: 420px; background: #fff; border-radius: 20px; padding: 24px; box-shadow: 0 10px 25px rgba(0,0,0,0.08); }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .badge { display: inline-block; background: #e0e7ff; color: #3730a3; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px; }
+    .btn-logout { background: transparent; color: #ef4444; font-size: 12px; padding: 4px 8px; border: 1px solid #fecaca; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    h1 { margin: 0 0 4px; font-size: 20px; }
+    .sub { margin: 0 0 18px; font-size: 13px; color: #6b7280; }
+    .campo { margin-bottom: 12px; }
+    .campo label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    .campo input, .buscador input { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 10px; font-size: 14px; }
+    .buscador { display: flex; gap: 8px; margin-bottom: 16px; }
+    button { padding: 10px 14px; border: none; border-radius: 10px; font-weight: 600; cursor: pointer; font-size: 14px; }
+    .btn-dark { background: var(--primario); color: #fff; }
+    .btn-full { width: 100%; padding: 12px; }
+    .btn-sello { background: var(--acento); color: #fff; width: 100%; padding: 12px; font-size: 15px; margin-top: 10px; }
+    .btn-canje { background: var(--canje); color: #fff; width: 100%; padding: 12px; font-size: 15px; margin-top: 8px; }
+    .btn-canje:disabled { opacity: 0.4; cursor: not-allowed; }
+    .box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; margin-top: 12px; display: none; }
+    .estado { font-size: 13px; margin-top: 12px; font-weight: 600; color: #065f46; min-height: 18px; }
+    .estado.error { color: #dc2626; }
+    .oculto { display: none; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <!-- VISTA 1: LOGIN -->
+    <div id="vista-login">
+      <span class="badge" style="margin-bottom:10px;">Acceso Restringido</span>
+      <h1>Iniciar sesión</h1>
+      <p class="sub">Ingresa con la cuenta del negocio para gestionar sellos y premios.</p>
+      <div class="campo">
+        <label>Correo electrónico</label>
+        <input type="email" id="login-email" placeholder="admin@cafedemo.com" />
+      </div>
+      <div class="campo">
+        <label>Contraseña</label>
+        <input type="password" id="login-password" placeholder="••••••••" />
+      </div>
+      <button class="btn-dark btn-full" onclick="iniciarSesion()">Entrar al panel</button>
+      <p class="estado" id="estado-login"></p>
+    </div>
+
+    <!-- VISTA 2: PANEL DEL CAJERO -->
+    <div id="vista-panel" class="oculto">
+      <div class="top-bar">
+        <span class="badge">Panel de Cajero</span>
+        <button class="btn-logout" onclick="cerrarSesion()">Cerrar sesión</button>
+      </div>
+      <h1 id="nombre-negocio">Cargando negocio...</h1>
+      <p class="sub">Busca un cliente por su celular para sumar sellos o canjear premios.</p>
+
+      <div class="buscador">
+        <input type="text" id="input-celular" value="+573001234567" placeholder="+573001234567" />
+        <button class="btn-dark" onclick="buscarOCrearCliente()">Buscar</button>
+      </div>
+
+      <div class="box" id="box-cliente">
+        <p style="margin:0 0 6px;"><strong>Celular:</strong> <span id="lbl-celular"></span></p>
+        <p style="margin:0 0 6px;"><strong>Sellos:</strong> <span id="lbl-sellos">0 / 10</span></p>
+        <p style="margin:0 0 10px;"><strong>Premios canjeados:</strong> <span id="lbl-premios">0</span></p>
+        <button class="btn-sello" onclick="sumarSello()">+1 Sello</button>
+        <button class="btn-canje" id="btn-canje" onclick="canjearPremio()">Canjear premio</button>
+      </div>
+
+      <p class="estado" id="estado"></p>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://wnejngcjacyyoamqrqzf.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InduZWpuZ2NqYWN5eW9hbXFycXpmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg0MjY4NzQsImV4cCI6MjExNDAwMjg3NH0.bzqBHzy9x-MNlnm1y29OrhujOUDMGGdL7E6hyGiOCxM';
+    const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const SLUG_NEGOCIO = 'cafe-demo';
+    let negocio = null;
+    let tarjetaActual = null;
+
+    function setEstado(msg, esError = false, id = 'estado') {
+      const el = document.getElementById(id);
+      el.textContent = msg;
+      el.className = esError ? 'estado error' : 'estado';
+    }
+
+    async function verificarSesion() {
+      const { data: { session } } = await supabaseClient.auth.getSession();
+      if (session) {
+        mostrarPanel();
+      } else {
+        document.getElementById('vista-login').classList.remove('oculto');
+        document.getElementById('vista-panel').classList.add('oculto');
+      }
+    }
+
+    async function iniciarSesion() {
+      const email = document.getElementById('login-email').value.trim();
+      const password = document.getElementById('login-password').value;
+      if (!email || !password) return setEstado('Ingresa correo y contraseña.', true, 'estado-login');
+
+      setEstado('Ingresando...', false, 'estado-login');
+      const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+
+      if (error) {
+        return setEstado('Credenciales incorrectas: ' + error.message, true, 'estado-login');
+      }
+
+      setEstado('', false, 'estado-login');
+      mostrarPanel();
+    }
+
+    async function cerrarSesion() {
+      await supabaseClient.auth.signOut();
+      tarjetaActual = null;
+      document.getElementById('box-cliente').style.display = 'none';
+      document.getElementById('vista-panel').classList.add('oculto');
+      document.getElementById('vista-login').classList.remove('oculto');
+      setEstado('');
+    }
+
+    async function mostrarPanel() {
+      document.getElementById('vista-login').classList.add('oculto');
+      document.getElementById('vista-panel').classList.remove('oculto');
+
+      const { data, error } = await supabaseClient
+        .from('negocios')
+        .select('*')
+        .eq('slug', SLUG_NEGOCIO)
+        .single();
+
+      if (error || !data) {
+        document.getElementById('nombre-negocio').textContent = 'Negocio no encontrado';
+        return;
+      }
+      negocio = data;
+      document.getElementById('nombre-negocio').textContent = data.nombre;
+    }
+
+    function pintarTarjeta() {
+      document.getElementById('box-cliente').style.display = 'block';
+      document.getElementById('lbl-sellos').textContent = `${tarjetaActual.sellos_actuales} / ${negocio.meta_sellos}`;
+      document.getElementById('lbl-premios').textContent = tarjetaActual.premios_canjeados;
+      document.getElementById('btn-canje').disabled = tarjetaActual.sellos_actuales < negocio.meta_sellos;
+    }
+
+    async function buscarOCrearCliente() {
+      if (!negocio) return;
+      const celular = document.getElementById('input-celular').value.trim();
+      if (!celular) return;
+      setEstado('Buscando...');
+
+      let { data: cliente } = await supabaseClient
+        .from('clientes')
+        .select('*')
+        .eq('celular', celular)
+        .maybeSingle();
+
+      if (!cliente) {
+        const { data: nuevo, error } = await supabaseClient
+          .from('clientes')
+          .insert({ celular, acepto_datos: true })
+          .select()
+          .single();
+        if (error) return setEstado('Error al registrar cliente: ' + error.message, true);
+        cliente = nuevo;
+      }
+
+      let { data: tarjeta } = await supabaseClient
+        .from('tarjetas')
+        .select('*')
+        .eq('id_negocio', negocio.id_negocio)
+        .eq('id_cliente', cliente.id_cliente)
+        .maybeSingle();
+
+      if (!tarjeta) {
+        const { data: nuevaT, error } = await supabaseClient
+          .from('tarjetas')
+          .insert({ id_negocio: negocio.id_negocio, id_cliente: cliente.id_cliente, sellos_actuales: 0 })
+          .select()
+          .single();
+        if (error) return setEstado('Error al crear tarjeta: ' + error.message, true);
+        tarjeta = nuevaT;
+      }
+
+      tarjetaActual = tarjeta;
+      document.getElementById('lbl-celular').textContent = celular;
+      pintarTarjeta();
+      setEstado('Cliente listo.');
+    }
+
+    async function sumarSello() {
+      if (!tarjetaActual) return;
+      const nuevos = tarjetaActual.sellos_actuales + 1;
+      const { data, error } = await supabaseClient
+        .from('tarjetas')
+        .update({ sellos_actuales: nuevos, ultima_visita: new Date().toISOString() })
+        .eq('id_tarjeta', tarjetaActual.id_tarjeta)
+        .select()
+        .single();
+
+      if (error) return setEstado('Error: ' + error.message, true);
+
+      await supabaseClient.from('movimientos').insert({
+        id_tarjeta: tarjetaActual.id_tarjeta,
+        id_negocio: negocio.id_negocio,
+        tipo: 'sumar_sello'
+      });
+
+      tarjetaActual = data;
+      pintarTarjeta();
+      setEstado('✅ ¡+1 sello agregado!');
+    }
+
+    async function canjearPremio() {
+      if (!tarjetaActual || tarjetaActual.sellos_actuales < negocio.meta_sellos) return;
+      const { data, error } = await supabaseClient
+        .from('tarjetas')
+        .update({
+          sellos_actuales: tarjetaActual.sellos_actuales - negocio.meta_sellos,
+          premios_canjeados: tarjetaActual.premios_canjeados + 1,
+          ultima_visita: new Date().toISOString()
+        })
+        .eq('id_tarjeta', tarjetaActual.id_tarjeta)
+        .select()
+        .single();
+
+      if (error) return setEstado('Error: ' + error.message, true);
+
+      await supabaseClient.from('movimientos').insert({
+        id_tarjeta: tarjetaActual.id_tarjeta,
+        id_negocio: negocio.id_negocio,
+        tipo: 'canjear_premio'
+      });
+
+      tarjetaActual = data;
+      pintarTarjeta();
+      setEstado('🎉 ¡Premio canjeado!');
+    }
+
+    verificarSesion();
+  </script>
+</body>
+</html>

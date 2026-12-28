@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClienteFiel | Tu Tarjeta Digital</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root { --primario: #111827; --acento: #10b981; --fondo: #f3f4f6; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--fondo); display: flex; justify-content: center; padding: 24px 16px; color: #1f2937; }
+    .card { width: 100%; max-width: 390px; background: #fff; border-radius: 20px; padding: 24px; box-shadow: 0 10px 25px rgba(0,0,0,0.08); text-align: center; }
+    .badge { display: inline-block; background: #ecfdf5; color: #065f46; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 99px; margin-bottom: 12px; }
+    h1 { margin: 0; font-size: 22px; }
+    .premio { font-size: 14px; color: #4b5563; margin: 6px 0 20px; }
+    .buscador { display: flex; gap: 8px; margin-bottom: 16px; }
+    .buscador input { flex: 1; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 10px; font-size: 14px; }
+    .buscador button { padding: 10px 16px; background: var(--primario); color: #fff; border: none; border-radius: 10px; font-weight: 600; cursor: pointer; }
+    .grid-sellos { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 20px 0; }
+    .sello { aspect-ratio: 1; border-radius: 50%; border: 2px dashed #d1d5db; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #9ca3af; font-size: 14px; }
+    .sello.activo { background: var(--acento); border: none; color: #fff; }
+    .progreso { font-size: 14px; font-weight: 600; margin-bottom: 16px; }
+    .footer { font-size: 12px; color: #6b7280; border-top: 1px solid #e5e7eb; padding-top: 14px; margin-top: 18px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="badge">Tarjeta de Fidelidad</span>
+    <h1 id="nombre-negocio">Cargando negocio...</h1>
+    <p class="premio">Premio: <strong id="texto-premio">...</strong></p>
+
+    <div class="buscador">
+      <input type="text" id="input-celular" value="+573001234567" placeholder="Tu celular (ej: +57300...)" />
+      <button onclick="buscarTarjeta()">Ver</button>
+    </div>
+
+    <div class="grid-sellos" id="grid-sellos"></div>
+    <p class="progreso" id="texto-progreso">Ingresa tu celular para ver tus sellos</p>
+
+    <div class="footer">
+      Powered by <strong>clientefiel.com.co</strong>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://wnejngcjacyyoamqrqzf.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InduZWpuZ2NqYWN5eW9hbXFycXpmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg0MjY4NzQsImV4cCI6MjExNDAwMjg3NH0.bzqBHzy9x-MNlnm1y29OrhujOUDMGGdL7E6hyGiOCxM';
+    const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const SLUG_NEGOCIO = 'cafe-demo';
+    let negocioActual = null;
+
+    async function cargarNegocio() {
+      const { data, error } = await supabaseClient
+        .from('negocios')
+        .select('*')
+        .eq('slug', SLUG_NEGOCIO)
+        .single();
+
+      if (error || !data) {
+        document.getElementById('nombre-negocio').textContent = 'Negocio no encontrado';
+        document.getElementById('texto-premio').textContent = error ? error.message : 'Sin datos';
+        return;
+      }
+
+      negocioActual = data;
+      document.getElementById('nombre-negocio').textContent = data.nombre;
+      document.getElementById('texto-premio').textContent = data.premio_texto;
+      document.documentElement.style.setProperty('--acento', data.color_primario || '#10b981');
+      dibujarSellos(0, data.meta_sellos);
+    }
+
+    async function buscarTarjeta() {
+      if (!negocioActual) return;
+      const celular = document.getElementById('input-celular').value.trim();
+      const { data: cliente } = await supabaseClient
+        .from('clientes')
+        .select('id_cliente')
+        .eq('celular', celular)
+        .maybeSingle();
+
+      if (!cliente) {
+        document.getElementById('texto-progreso').textContent = 'Aún no tienes tarjeta en este negocio.';
+        dibujarSellos(0, negocioActual.meta_sellos);
+        return;
+      }
+
+      const { data: tarjeta } = await supabaseClient
+        .from('tarjetas')
+        .select('sellos_actuales')
+        .eq('id_negocio', negocioActual.id_negocio)
+        .eq('id_cliente', cliente.id_cliente)
+        .maybeSingle();
+
+      const sellos = tarjeta ? tarjeta.sellos_actuales : 0;
+      dibujarSellos(sellos, negocioActual.meta_sellos);
+    }
+
+    function dibujarSellos(actuales, meta) {
+      const grid = document.getElementById('grid-sellos');
+      grid.innerHTML = '';
+      for (let i = 1; i <= meta; i++) {
+        const div = document.createElement('div');
+        div.className = 'sello' + (i <= actuales ? ' activo' : '');
+        div.textContent = i <= actuales ? '✓' : i;
+        grid.appendChild(div);
+      }
+      const faltan = meta - actuales;
+      document.getElementById('texto-progreso').textContent =
+        faltan > 0 ? `Llevas ${actuales}/${meta} — ¡te faltan ${faltan} para tu premio!` : '🎉 ¡Ya puedes reclamar tu premio!';
+    }
+
+    cargarNegocio();
+  </script>
+</body>
+</html>
